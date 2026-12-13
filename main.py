@@ -37,6 +37,12 @@ class TaskUpdate(BaseModel):
     done: bool | None = Field(default=None, description="Mark the task as finished or not.", examples=[True])
 
 
+class Stats(BaseModel):
+    total: int = Field(examples=[7])
+    done: int = Field(examples=[3])
+    open: int = Field(examples=[4])
+
+
 class Error(BaseModel):
     error: str = Field(examples=["Task 99 not found"])
 
@@ -51,11 +57,13 @@ BAD_REQUEST = {400: {"model": Error, "description": "Missing, empty or invalid i
 # In-memory "database": a plain Python list. It resets every time the server restarts.
 # ---------------------------------------------------------------------------
 
-tasks = [
+EXAMPLE_TASKS = [
     {"id": 1, "title": "Buy milk", "done": False},
     {"id": 2, "title": "Finish BE-01 assignment", "done": False},
     {"id": 3, "title": "Read about HTTP status codes", "done": True},
 ]
+
+tasks = [dict(task) for task in EXAMPLE_TASKS]
 next_id = 4  # the id the next new task will get
 
 
@@ -98,7 +106,7 @@ def find_task(task_id: int) -> dict:
 @app.get("/", tags=["About"], summary="Describe this API")
 def root():
     """Returns the API's name, version and main endpoint."""
-    return {"name": "Task API", "version": "1.0", "endpoints": ["/tasks"]}
+    return {"name": "Task API", "version": "1.0", "endpoints": ["/tasks", "/stats", "/reset"]}
 
 
 @app.get("/health", tags=["About"], summary="Check the server is alive")
@@ -107,10 +115,15 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/tasks", tags=["Tasks"], summary="List all tasks", response_model=list[Task])
-def list_tasks():
-    """Returns every task in the list."""
-    return tasks
+@app.get("/tasks", tags=["Tasks"], summary="List tasks", response_model=list[Task])
+def list_tasks(done: bool | None = None, search: str | None = None):
+    """Returns every task. Optional filters: ?done=true or ?done=false, and ?search=word (case-insensitive)."""
+    result = tasks
+    if done is not None:
+        result = [task for task in result if task["done"] == done]
+    if search:
+        result = [task for task in result if search.lower() in task["title"].lower()]
+    return result
 
 
 @app.get("/tasks/{task_id}", tags=["Tasks"], summary="Get one task", response_model=Task, responses=NOT_FOUND)
@@ -148,6 +161,22 @@ def delete_task(task_id: int):
     task = find_task(task_id)
     tasks.remove(task)
     return Response(status_code=204)
+
+
+@app.get("/stats", tags=["Extras"], summary="Count tasks", response_model=Stats)
+def stats():
+    """Computes how many tasks there are in total, finished and still open."""
+    finished = sum(1 for task in tasks if task["done"])
+    return {"total": len(tasks), "done": finished, "open": len(tasks) - finished}
+
+
+@app.post("/reset", tags=["Extras"], summary="Restore the 3 example tasks", response_model=list[Task])
+def reset():
+    """Throws away all changes and restores the 3 example tasks. Handy for demos."""
+    global tasks, next_id
+    tasks = [dict(task) for task in EXAMPLE_TASKS]
+    next_id = 4
+    return tasks
 
 
 # ---------------------------------------------------------------------------
