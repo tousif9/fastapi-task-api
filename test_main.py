@@ -1,6 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
+import sqlite3
+import os
+
 from main import app, init_db
 
 client = TestClient(app)
@@ -70,3 +73,35 @@ def test_filters_and_stats():
     assert [t["id"] for t in client.get("/tasks?done=true").json()] == [3]
     assert [t["id"] for t in client.get("/tasks?search=MILK").json()] == [1]
     assert client.get("/stats").json() == {"total": 3, "done": 1, "open": 2}
+
+
+# ---------------------------------------------------------------------------
+# Week 3: the data lives in SQLite
+# ---------------------------------------------------------------------------
+
+def test_seed_runs_only_once_across_restarts():
+    init_db()  # a "restart" runs the start-up code again
+    init_db()
+    assert len(client.get("/tasks").json()) == 3
+
+
+def test_created_task_survives_a_restart():
+    client.post("/tasks", json={"title": "Walk the dog"})
+    client.put("/tasks/4", json={"done": True})
+    init_db()  # restart: nothing is re-seeded and nothing is lost
+    assert client.get("/tasks/4").json() == {"id": 4, "title": "Walk the dog", "done": True}
+
+
+def test_api_and_database_show_the_same_rows():
+    client.post("/tasks", json={"title": "Walk the dog"})
+    with sqlite3.connect(os.environ["TASKS_DB"]) as conn:
+        rows = conn.execute("SELECT id, title, done FROM tasks WHERE id = 4").fetchall()
+    assert rows == [(4, "Walk the dog", 0)]
+
+
+def test_search_input_is_not_treated_as_sql():
+    # A classic injection attempt is just a search word: it matches nothing and deletes nothing
+    response = client.get("/tasks", params={"search": "'; DROP TABLE tasks; --"})
+    assert response.status_code == 200
+    assert response.json() == []
+    assert len(client.get("/tasks").json()) == 3

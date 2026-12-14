@@ -56,6 +56,8 @@ def init_db() -> None:
             )
             """
         )
+        # An index lets SQLite find rows by done (the ?done= filter and /stats) without scanning every row
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done)")
         (count,) = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()
         if count == 0:
             seed(conn)

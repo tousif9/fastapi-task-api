@@ -140,11 +140,21 @@ FastAPI generates the documentation from the code. Each endpoint has a summary, 
 
 ## Automated tests
 
-`test_main.py` covers every endpoint, every status code and every validation rule (13 tests).
+`test_main.py` covers every endpoint, every status code and every validation rule, plus persistence (17 tests). Each test runs against its own temporary `tasks.db`.
 
 ```bash
 pytest
 ```
+
+## Proof that the API did not change
+
+The 13 tests I wrote for the in-memory version in Week 2 still pass against SQLite, and I did not change a single one of them. Only the setup changed: each test now starts with a fresh temporary database. Identical tests passing is the proof that storage is just an implementation detail: clients send the same requests and get the same responses, whether the tasks live in a Python list or in `tasks.db`. I added 4 new tests for what SQLite adds: the seed runs only once, a task survives a restart, the API and the database show the same rows, and a SQL injection attempt in `?search=` is treated as plain text.
+
+**Extras done in SQL:** `?search=` uses `WHERE title LIKE ?`, `?done=` uses `WHERE done = ?`, and `/stats` uses `SELECT COUNT(*)` and `SUM(done)` instead of counting in Python.
+
+**Index:** `idx_tasks_done` on the `done` column lets SQLite find finished or open tasks without reading every row, which matters once the table grows. (A `LIKE '%word%'` search cannot use a normal index, because the word can appear anywhere in the title.)
+
+**Transaction:** creating the table and seeding the 3 tasks run inside one transaction, and so does `/reset`. If anything fails halfway, nothing is saved, so the database can never end up with only one or two of the example tasks.
 
 ## Persistence: the mortality experiment again
 
