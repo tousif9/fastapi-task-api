@@ -124,6 +124,22 @@ pytest
 
 I created a task, so `/stats` showed 4 tasks, then restarted the server and called it again: only the 3 example tasks were left. The tasks live in a Python list in the server's memory, so everything disappears when the process stops, which is why a real API needs a database.
 
+## Exploring the database by hand
+
+I opened `tasks.db` in **DB Browser for SQLite** and ran these queries in its **Execute SQL** tab:
+
+```sql
+SELECT * FROM tasks;                -- list every task
+SELECT * FROM tasks WHERE done = 1; -- only completed tasks
+SELECT COUNT(*) FROM tasks;         -- how many tasks are there?
+UPDATE tasks SET done = 1;          -- mark every task completed
+DELETE FROM tasks WHERE done = 1;   -- delete all completed tasks
+```
+
+**Example query:** `SELECT * FROM tasks WHERE done = 1;` returned one row: task 3, "Read about HTTP status codes", the only example task that starts as finished.
+
+After running `UPDATE tasks SET done = 1;` I called `GET /tasks` and every task showed `"done": true` straight away, without restarting the server. The API and DB Browser read the same file, so there is nothing to sync: `tasks.db` is the single source of truth.
+
 ## Project structure
 
 ```text
