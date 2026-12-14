@@ -1,8 +1,8 @@
 # Task API
 
-A small REST API for a to-do list, built with **Python and FastAPI**. It supports the four CRUD operations (create, read, update and delete), validates every request, returns the correct HTTP status codes and documents itself with Swagger UI.
+A small REST API for a to-do list, built with **Python, FastAPI and SQLite**. It supports the four CRUD operations (create, read, update and delete), validates every request, returns the correct HTTP status codes and documents itself with Swagger UI. Tasks are stored in a SQLite database, so they survive a server restart.
 
-Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track (Week 2, BE-01).
+Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track: Week 2 (BE-01, the in-memory API) and Week 3 (A2, moving storage to SQLite).
 
 ![Swagger UI showing every endpoint](docs/swagger-ui.png)
 
@@ -34,6 +34,32 @@ fastapi dev main.py
 ```
 
 The API runs at **http://localhost:8000** and the interactive docs at **http://localhost:8000/docs**.
+
+On the first run the server creates `tasks.db`, creates the `tasks` table and adds 3 example tasks. There is no database to install and no manual setup.
+
+## Storage: why SQLite
+
+The API stores its tasks in **SQLite**, a database that is a single file on disk.
+
+- **Single file, zero setup:** there is no database server to install or run. Python's built-in `sqlite3` module opens the file, and the file is created automatically if it is missing.
+- **Survives restarts:** tasks are written to disk, so stopping and starting the server no longer loses them.
+- **Real SQL:** every endpoint runs a real query (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) with `?` placeholders. User input is passed separately and never glued into the SQL text, which prevents SQL injection.
+
+**Where the database lives:** `tasks.db` in the project folder. It is listed in `.gitignore`, so each clone starts fresh with the 3 example tasks. Delete the file and restart the server to reset everything.
+
+The table:
+
+```sql
+CREATE TABLE IF NOT EXISTS tasks (
+    id    INTEGER PRIMARY KEY,   -- SQLite hands out the ids
+    title TEXT    NOT NULL,
+    done  INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))  -- stored as 0/1, returned as false/true
+);
+```
+
+The 3 example tasks are seeded **only when the table is empty**, so restarting never duplicates them.
+
+![tasks.db open in DB Browser for SQLite](docs/db-browser.png)
 
 ## Endpoints
 
@@ -120,9 +146,11 @@ FastAPI generates the documentation from the code. Each endpoint has a summary, 
 pytest
 ```
 
-## The mortality experiment
+## Persistence: the mortality experiment again
 
-I created a task, so `/stats` showed 4 tasks, then restarted the server and called it again: only the 3 example tasks were left. The tasks live in a Python list in the server's memory, so everything disappears when the process stops, which is why a real API needs a database.
+**Week 2 (memory):** I created a task, so `/stats` showed 4 tasks, then restarted the server: only the 3 example tasks were left, because the list lived in the server's memory.
+
+**Week 3 (SQLite):** I ran the same experiment. I created "Walk the dog" and marked it done, stopped the server and started it again. `GET /tasks/4` still returned `{"id":4,"title":"Walk the dog","done":true}`. The task now lives in `tasks.db` on disk, not in the program's memory.
 
 ## Exploring the database by hand
 
@@ -144,10 +172,11 @@ After running `UPDATE tasks SET done = 1;` I called `GET /tasks` and every task 
 
 ```text
 fastapi-task-api/
-├── main.py            The API: models, error handling and endpoints
+├── main.py            The API: SQLite storage, models, error handling and endpoints
 ├── test_main.py       Automated tests (pytest)
 ├── requirements.txt   Dependencies
-└── docs/              Swagger screenshots
+├── docs/              Swagger and DB Browser screenshots
+└── tasks.db           The database (created on first run, not committed)
 ```
 
 ## What I learned
@@ -156,10 +185,13 @@ fastapi-task-api/
 - Why status codes matter: machines read `201`, `204`, `400` and `404`, not the message text
 - Validating input on the server instead of trusting the client
 - Returning one consistent error format (`{"error": "..."}`) and keeping the docs accurate, including replacing FastAPI's default `422` with `400`
-- Why in-memory data is not enough, which leads to databases in Week 3
+- Why in-memory data is not enough, and how moving to SQLite gives persistence
+- Changing only the storage layer while the endpoints and their responses stay exactly the same
+- Writing parameterized SQL queries and using a transaction so the seed is all-or-nothing
 
 ## Limitations
 
-- Data is stored in memory only and is lost on restart.
+- SQLite allows only one writer at a time, which is fine for this API but not for a busy multi-user service (that would need PostgreSQL).
+- Changing the table's columns has to be done by hand, because there are no migrations yet.
 - There is no authentication, so anyone who can reach the server can change the list.
 - `/tasks` returns every task at once, with no pagination.
