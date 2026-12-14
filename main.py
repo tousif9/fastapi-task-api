@@ -216,12 +216,11 @@ def get_task(task_id: int):
 
 @app.post("/tasks", tags=["Tasks"], summary="Create a task", status_code=201, response_model=Task, responses=BAD_REQUEST)
 def create_task(body: TaskCreate):
-    """Adds a new task with the next free id and done = false. Returns 201 and the created task."""
-    global next_id
-    task = {"id": next_id, "title": clean_title(body.title), "done": False}
-    tasks.append(task)
-    next_id += 1
-    return task
+    """Adds a new task with done = false. The database gives it the next id. Returns 201 and the created task."""
+    title = clean_title(body.title)
+    with closing(connect()) as conn, conn:
+        cursor = conn.execute("INSERT INTO tasks (title, done) VALUES (?, ?)", (title, 0))
+        return fetch_task(conn, cursor.lastrowid)
 
 
 @app.put("/tasks/{task_id}", tags=["Tasks"], summary="Update a task", response_model=Task, responses={**NOT_FOUND, **BAD_REQUEST})
