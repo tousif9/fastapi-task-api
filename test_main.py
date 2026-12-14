@@ -10,7 +10,12 @@ from fastapi.testclient import TestClient
 from app import storage
 from app.main import app
 from app.repositories.memory import InMemoryTaskRepository
+from app.repositories.postgres import PostgresTaskRepository
 from app.repositories.sqlite import SqliteTaskRepository
+
+# Postgres tests run when TEST_DATABASE_URL points at a test database, e.g. the one in Docker
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+needs_postgres = pytest.mark.skipif(not TEST_DATABASE_URL, reason="set TEST_DATABASE_URL to run the Postgres tests")
 
 
 def make_memory(tmp_path):
@@ -21,7 +26,13 @@ def make_sqlite(tmp_path):
     return SqliteTaskRepository(str(tmp_path / "test_tasks.db"))
 
 
+def make_postgres(tmp_path):
+    return PostgresTaskRepository(TEST_DATABASE_URL)
+
+
 REPOSITORIES = {"memory": make_memory, "sqlite": make_sqlite}
+if TEST_DATABASE_URL:
+    REPOSITORIES["postgres"] = make_postgres
 
 
 @pytest.fixture(params=list(REPOSITORIES))
@@ -34,6 +45,7 @@ def client(request, tmp_path, monkeypatch):
     with TestClient(app) as test_client:  # "with" runs the start-up code, like a real server
         test_client.repository = repository
         yield test_client
+    repository.close()
 
 
 def test_root_and_health(client):
@@ -134,3 +146,32 @@ def test_sqlite_api_and_database_show_the_same_rows(tmp_path, monkeypatch):
     with sqlite3.connect(path) as conn:
         rows = conn.execute("SELECT id, title, done FROM tasks WHERE id = 4").fetchall()
     assert rows == [(4, "Walk the dog", 0)]
+
+
+@needs_postgres
+def test_postgres_data_survives_an_app_restart():
+    first = PostgresTaskRepository(TEST_DATABASE_URL)
+    first.init()
+    first.reset()
+    first.add("Walk the dog")
+    first.close()                                     # the app stops
+    second = PostgresTaskRepository(TEST_DATABASE_URL)  # a new app process connects to the same database
+    second.init()                                     # start-up runs init.sql again: nothing re-seeded or lost
+    try:
+        assert [t["title"] for t in second.list_all()] == [
+            "Buy milk", "Finish BE-01 assignment", "Read about HTTP status codes", "Walk the dog"]
+    finally:
+        second.close()
+
+
+@needs_postgres
+def test_postgres_rejects_an_empty_title_even_without_the_service():
+    # The CHECK constraint in init.sql is a second line of defence behind the service's own check
+    import psycopg
+    repository = PostgresTaskRepository(TEST_DATABASE_URL)
+    repository.init()
+    try:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            repository.add("   ")
+    finally:
+        repository.close()

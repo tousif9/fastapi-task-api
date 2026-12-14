@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 # The SQLite database is created automatically on first run, so each clone starts fresh
 tasks.db
+
+# Secrets: the real connection string never goes to GitHub (.env.example does)
+.env

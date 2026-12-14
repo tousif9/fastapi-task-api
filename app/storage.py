@@ -6,8 +6,15 @@ depend on the TaskRepository interface, never on a specific database.
 
 import os
 
-from app.repositories.sqlite import SqliteTaskRepository
+from dotenv import load_dotenv
+
+from app.repositories.postgres import PostgresTaskRepository
+
+load_dotenv()  # reads .env when the app runs on your machine; Docker Compose passes the variables itself
 
 
 def create_repository():
-    return SqliteTaskRepository(os.environ.get("TASKS_DB", "tasks.db"))
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not set. Copy .env.example to .env and fill it in.")
+    return PostgresTaskRepository(url)
