@@ -1,14 +1,74 @@
-"""Task API: a small in-memory to-do list API built with FastAPI.
+"""Task API: a small to-do list API built with FastAPI, stored in SQLite.
 
 Author: Tousif Akhand
 """
+
+import os
+import sqlite3
+from contextlib import asynccontextmanager, closing
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+# ---------------------------------------------------------------------------
+# SQLite database: the tasks live in tasks.db, so they survive a restart
+# ---------------------------------------------------------------------------
+
+EXAMPLE_TITLES = [
+    ("Buy milk", False),
+    ("Finish BE-01 assignment", False),
+    ("Read about HTTP status codes", True),
+]
+
+
+def db_path() -> str:
+    """Where the database file lives. Tests point TASKS_DB at a temporary file."""
+    return os.environ.get("TASKS_DB", "tasks.db")
+
+
+def connect() -> sqlite3.Connection:
+    """Opens the database (and creates the file if it does not exist yet)."""
+    conn = sqlite3.connect(db_path())
+    conn.row_factory = sqlite3.Row  # rows behave like dicts: row["title"]
+    return conn
+
+
+def seed(conn: sqlite3.Connection) -> None:
+    """Inserts the 3 example tasks. done is stored as 0 or 1."""
+    conn.executemany(
+        "INSERT INTO tasks (title, done) VALUES (?, ?)",
+        [(title, int(done)) for title, done in EXAMPLE_TITLES],
+    )
+
+
+def init_db() -> None:
+    """Creates the tasks table if it is missing and seeds it only when it is empty."""
+    # "with conn" is a transaction: everything inside is saved together or not at all
+    with closing(connect()) as conn, conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id    INTEGER PRIMARY KEY,
+                title TEXT    NOT NULL,
+                done  INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+            )
+            """
+        )
+        (count,) = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()
+        if count == 0:
+            seed(conn)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()  # runs once when the server starts
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Task API",
     version="1.0",
     description=(
