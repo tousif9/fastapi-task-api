@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done);   -- the ?done= filter and /stats
 
+-- ?search= runs "title ILIKE '%word%'". A normal index cannot help with a leading %,
+-- but a trigram index can (see docs/indexing.md for EXPLAIN ANALYZE before and after)
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS idx_tasks_title_trgm ON tasks USING gin (title gin_trgm_ops);
+
 -- Seed the 3 example tasks only when the table is empty
 INSERT INTO tasks (title, done)
 SELECT title, done
