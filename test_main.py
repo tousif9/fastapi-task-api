@@ -1,14 +1,16 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from main import app
+from main import app, init_db
 
 client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def fresh_tasks():
-    client.post("/reset")
+def fresh_database(tmp_path, monkeypatch):
+    # Every test gets its own empty tasks.db in a temporary folder, seeded with the 3 examples
+    monkeypatch.setenv("TASKS_DB", str(tmp_path / "test_tasks.db"))
+    init_db()
 
 
 def test_root_and_health():

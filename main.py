@@ -73,7 +73,7 @@ app = FastAPI(
     version="1.0",
     description=(
         "A small to-do list API with full CRUD (create, read, update and delete). "
-        "Data lives in memory only, so it resets every time the server restarts."
+        "Tasks are stored in a SQLite database (tasks.db), so they survive a restart."
     ),
 )
 
@@ -114,20 +114,6 @@ BAD_REQUEST = {400: {"model": Error, "description": "Missing, empty or invalid i
 
 
 # ---------------------------------------------------------------------------
-# In-memory "database": a plain Python list. It resets every time the server restarts.
-# ---------------------------------------------------------------------------
-
-EXAMPLE_TASKS = [
-    {"id": 1, "title": "Buy milk", "done": False},
-    {"id": 2, "title": "Finish BE-01 assignment", "done": False},
-    {"id": 3, "title": "Read about HTTP status codes", "done": True},
-]
-
-tasks = [dict(task) for task in EXAMPLE_TASKS]
-next_id = 4  # the id the next new task will get
-
-
-# ---------------------------------------------------------------------------
 # Error handling: every error goes back as {"error": "..."}
 # ---------------------------------------------------------------------------
 
@@ -163,13 +149,6 @@ def fetch_task(conn: sqlite3.Connection, task_id: int) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     return row_to_task(row)
-
-
-def find_task(task_id: int) -> dict:
-    for task in tasks:
-        if task["id"] == task_id:
-            return task
-    raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
 
 # ---------------------------------------------------------------------------
@@ -226,38 +205,41 @@ def create_task(body: TaskCreate):
 @app.put("/tasks/{task_id}", tags=["Tasks"], summary="Update a task", response_model=Task, responses={**NOT_FOUND, **BAD_REQUEST})
 def update_task(task_id: int, body: TaskUpdate):
     """Changes the task's title and/or done status. Send at least one of the two."""
-    task = find_task(task_id)
-    if body.title is None and body.done is None:
-        raise HTTPException(status_code=400, detail="Provide 'title' and/or 'done' to update")
-    if body.title is not None:
-        task["title"] = clean_title(body.title)
-    if body.done is not None:
-        task["done"] = body.done
-    return task
+    with closing(connect()) as conn, conn:
+        task = fetch_task(conn, task_id)  # 404 first if the task does not exist
+        if body.title is None and body.done is None:
+            raise HTTPException(status_code=400, detail="Provide 'title' and/or 'done' to update")
+        title = clean_title(body.title) if body.title is not None else task["title"]
+        done = body.done if body.done is not None else task["done"]
+        conn.execute("UPDATE tasks SET title = ?, done = ? WHERE id = ?", (title, int(done), task_id))
+        return fetch_task(conn, task_id)
 
 
 @app.delete("/tasks/{task_id}", tags=["Tasks"], summary="Delete a task", status_code=204, responses=NOT_FOUND)
 def delete_task(task_id: int):
     """Removes the task. Returns 204 with an empty body."""
-    task = find_task(task_id)
-    tasks.remove(task)
+    with closing(connect()) as conn, conn:
+        cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        if cursor.rowcount == 0:  # no row had this id
+            raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     return Response(status_code=204)
 
 
 @app.get("/stats", tags=["Extras"], summary="Count tasks", response_model=Stats)
 def stats():
-    """Computes how many tasks there are in total, finished and still open."""
-    finished = sum(1 for task in tasks if task["done"])
-    return {"total": len(tasks), "done": finished, "open": len(tasks) - finished}
+    """Counts how many tasks there are in total, finished and still open, using SQL."""
+    with closing(connect()) as conn:
+        total, finished = conn.execute("SELECT COUNT(*), COALESCE(SUM(done), 0) FROM tasks").fetchone()
+    return {"total": total, "done": finished, "open": total - finished}
 
 
 @app.post("/reset", tags=["Extras"], summary="Restore the 3 example tasks", response_model=list[Task])
 def reset():
     """Throws away all changes and restores the 3 example tasks. Handy for demos."""
-    global tasks, next_id
-    tasks = [dict(task) for task in EXAMPLE_TASKS]
-    next_id = 4
-    return tasks
+    with closing(connect()) as conn, conn:  # one transaction: delete and re-seed together
+        conn.execute("DELETE FROM tasks")
+        seed(conn)
+    return list_tasks()
 
 
 # ---------------------------------------------------------------------------
