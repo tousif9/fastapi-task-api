@@ -1,38 +1,58 @@
+"""API tests. The same tests run against every storage implementation,
+which proves they all follow the same TaskRepository interface."""
+
+import os
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
-import sqlite3
-import os
-
-from main import app, init_db
-
-client = TestClient(app)
+from app import storage
+from app.main import app
+from app.repositories.memory import InMemoryTaskRepository
+from app.repositories.sqlite import SqliteTaskRepository
 
 
-@pytest.fixture(autouse=True)
-def fresh_database(tmp_path, monkeypatch):
-    # Every test gets its own empty tasks.db in a temporary folder, seeded with the 3 examples
-    monkeypatch.setenv("TASKS_DB", str(tmp_path / "test_tasks.db"))
-    init_db()
+def make_memory(tmp_path):
+    return InMemoryTaskRepository()
 
 
-def test_root_and_health():
+def make_sqlite(tmp_path):
+    return SqliteTaskRepository(str(tmp_path / "test_tasks.db"))
+
+
+REPOSITORIES = {"memory": make_memory, "sqlite": make_sqlite}
+
+
+@pytest.fixture(params=list(REPOSITORIES))
+def client(request, tmp_path, monkeypatch):
+    factory = REPOSITORIES[request.param]
+    repository = factory(tmp_path)
+    repository.init()
+    repository.reset()  # every test starts from the 3 example tasks with ids 1, 2 and 3
+    monkeypatch.setattr(storage, "create_repository", lambda: repository)
+    with TestClient(app) as test_client:  # "with" runs the start-up code, like a real server
+        test_client.repository = repository
+        yield test_client
+
+
+def test_root_and_health(client):
     assert client.get("/").status_code == 200
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_list_and_get_one():
+def test_list_and_get_one(client):
     assert len(client.get("/tasks").json()) == 3
     assert client.get("/tasks/1").json()["title"] == "Buy milk"
 
 
-def test_unknown_id_returns_404_with_error():
+def test_unknown_id_returns_404_with_error(client):
     response = client.get("/tasks/99")
     assert response.status_code == 404
     assert response.json() == {"error": "Task 99 not found"}
 
 
-def test_create_returns_201_and_adds_task():
+def test_create_returns_201_and_adds_task(client):
     response = client.post("/tasks", json={"title": "Walk the dog"})
     assert response.status_code == 201
     assert response.json() == {"id": 4, "title": "Walk the dog", "done": False}
@@ -40,28 +60,32 @@ def test_create_returns_201_and_adds_task():
 
 
 @pytest.mark.parametrize("body", [{}, {"title": ""}, {"title": "   "}])
-def test_create_rejects_missing_or_empty_title(body):
+def test_create_rejects_missing_or_empty_title(client, body):
     response = client.post("/tasks", json=body)
     assert response.status_code == 400
     assert "error" in response.json()
 
 
-def test_update_title_and_done():
+def test_update_title_and_done(client):
     response = client.put("/tasks/1", json={"title": "Buy oat milk", "done": True})
     assert response.status_code == 200
     assert response.json() == {"id": 1, "title": "Buy oat milk", "done": True}
 
 
+def test_update_keeps_fields_that_are_left_out(client):
+    assert client.put("/tasks/1", json={"done": True}).json() == {"id": 1, "title": "Buy milk", "done": True}
+
+
 @pytest.mark.parametrize("body", [{}, {"title": ""}])
-def test_update_rejects_empty_body_or_title(body):
+def test_update_rejects_empty_body_or_title(client, body):
     assert client.put("/tasks/1", json=body).status_code == 400
 
 
-def test_update_unknown_id_returns_404():
+def test_update_unknown_id_returns_404(client):
     assert client.put("/tasks/99", json={"done": True}).status_code == 404
 
 
-def test_delete_returns_204_then_404():
+def test_delete_returns_204_then_404(client):
     response = client.delete("/tasks/2")
     assert response.status_code == 204
     assert response.content == b""
@@ -69,39 +93,44 @@ def test_delete_returns_204_then_404():
     assert client.delete("/tasks/2").status_code == 404
 
 
-def test_filters_and_stats():
+def test_filters_and_stats(client):
     assert [t["id"] for t in client.get("/tasks?done=true").json()] == [3]
     assert [t["id"] for t in client.get("/tasks?search=MILK").json()] == [1]
     assert client.get("/stats").json() == {"total": 3, "done": 1, "open": 2}
 
 
-# ---------------------------------------------------------------------------
-# Week 3: the data lives in SQLite
-# ---------------------------------------------------------------------------
-
-def test_seed_runs_only_once_across_restarts():
-    init_db()  # a "restart" runs the start-up code again
-    init_db()
-    assert len(client.get("/tasks").json()) == 3
-
-
-def test_created_task_survives_a_restart():
+def test_reset_restores_the_examples(client):
     client.post("/tasks", json={"title": "Walk the dog"})
-    client.put("/tasks/4", json={"done": True})
-    init_db()  # restart: nothing is re-seeded and nothing is lost
-    assert client.get("/tasks/4").json() == {"id": 4, "title": "Walk the dog", "done": True}
+    assert [t["id"] for t in client.post("/reset").json()] == [1, 2, 3]
 
 
-def test_api_and_database_show_the_same_rows():
-    client.post("/tasks", json={"title": "Walk the dog"})
-    with sqlite3.connect(os.environ["TASKS_DB"]) as conn:
-        rows = conn.execute("SELECT id, title, done FROM tasks WHERE id = 4").fetchall()
-    assert rows == [(4, "Walk the dog", 0)]
-
-
-def test_search_input_is_not_treated_as_sql():
+def test_search_input_is_not_treated_as_sql(client):
     # A classic injection attempt is just a search word: it matches nothing and deletes nothing
     response = client.get("/tasks", params={"search": "'; DROP TABLE tasks; --"})
     assert response.status_code == 200
     assert response.json() == []
     assert len(client.get("/tasks").json()) == 3
+
+
+# ---------------------------------------------------------------------------
+# Persistence: only real databases keep data when the app restarts
+# ---------------------------------------------------------------------------
+
+def test_sqlite_data_survives_an_app_restart(tmp_path):
+    path = str(tmp_path / "restart.db")
+    first = SqliteTaskRepository(path)
+    first.init()
+    first.add("Walk the dog")
+    second = SqliteTaskRepository(path)  # a new app process opening the same database
+    second.init()                         # start-up runs again: nothing is re-seeded or lost
+    assert [t["title"] for t in second.list_all()] == ["Buy milk", "Finish BE-01 assignment", "Read about HTTP status codes", "Walk the dog"]
+
+
+def test_sqlite_api_and_database_show_the_same_rows(tmp_path, monkeypatch):
+    path = str(tmp_path / "rows.db")
+    monkeypatch.setattr(storage, "create_repository", lambda: SqliteTaskRepository(path))
+    with TestClient(app) as test_client:
+        test_client.post("/tasks", json={"title": "Walk the dog"})
+    with sqlite3.connect(path) as conn:
+        rows = conn.execute("SELECT id, title, done FROM tasks WHERE id = 4").fetchall()
+    assert rows == [(4, "Walk the dog", 0)]
