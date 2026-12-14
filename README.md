@@ -2,7 +2,7 @@
 
 A small REST API for a to-do list, built with **Python, FastAPI and PostgreSQL**. It supports the four CRUD operations (create, read, update and delete), validates every request, returns the correct HTTP status codes and documents itself with Swagger UI. Postgres runs in Docker with a volume, so tasks survive restarts of both the app and the database container.
 
-Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track: Week 2 (BE-01, the in-memory API), Week 3 (A2, SQLite) and Week 4 (Postgres in Docker).
+Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track, in the same repo across three storage swaps: **A1** (in memory), **A2** (SQLite) and **A3** (PostgreSQL in Docker).
 
 ![Swagger UI showing every endpoint](docs/swagger-ui.png)
 
@@ -43,9 +43,9 @@ app/
 ├── service.py       The rules: empty titles are rejected, unknown ids are 404, update needs title and/or done
 ├── repositories/
 │   ├── base.py      The TaskRepository interface every storage class follows
-│   ├── memory.py    A Python list (Week 2)
-│   ├── sqlite.py    A SQLite file (Week 3)
-│   └── postgres.py  A PostgreSQL server (Week 4)
+│   ├── memory.py    A Python list (A1)
+│   ├── sqlite.py    A SQLite file (A2)
+│   └── postgres.py  A PostgreSQL server (A3)
 ├── storage.py       The ONE file that decides which repository the app uses
 └── main.py          Creates the app, wires the service to the repository, maps errors to JSON
 ```
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 | Method | Path | What it does | Success | Errors |
 | --- | --- | --- | --- | --- |
 | GET | `/` | Describes the API (name, version, endpoints) | 200 | – |
-| GET | `/health` | Returns `{"status": "ok"}` while the server is alive | 200 | – |
+| GET | `/health` | Runs `SELECT 1` on the database: `{"status": "ok", "db": "ok"}` | 200 | 503 |
 | GET | `/tasks` | Lists all tasks. Optional filters: `?done=true` and `?search=milk` | 200 | – |
 | GET | `/tasks/{id}` | Returns one task | 200 | 404 |
 | POST | `/tasks` | Creates a task from `{"title": "..."}` | 201 | 400 |
@@ -144,9 +144,21 @@ FastAPI generates the documentation from the code. Each endpoint has a summary, 
 
 ![Creating a task with Try it out in Swagger UI](docs/swagger-try-it-out.png)
 
+## The data in the database
+
+`\dt`, a `SELECT` and the indexes, run in `psql` against the `tasks` database after the persistence check below:
+
+![psql showing the tasks table, its rows and its indexes](docs/postgres-data.png)
+
+With Docker Compose, open the same prompt with:
+
+```bash
+docker compose exec db psql -U tasks -d tasks
+```
+
 ## Proof that switching storage changed only one file
 
-To be honest about the starting point: my Week 3 (A2) version did **not** have layers yet. The SQL lived inside the route functions in one `main.py`. So I did this in two separate commits, and the git history shows both:
+To be honest about the starting point: my A2 (SQLite) version did **not** have layers yet. The SQL lived inside the route functions in one `main.py`. So I did this in two separate commits, and the git history shows both:
 
 1. **`Refactor: split into routes, service and repository layers (no behaviour change)`**: I moved the existing SQLite code behind a `TaskRepository` interface. Every test still passed afterwards, so the API behaved exactly as before.
 2. **`Postgres repository: swap storage in app/storage.py only (service and routes unchanged)`**: I added `postgres.py` and `db/init.sql`, then changed `create_repository()` in `app/storage.py` to return the Postgres repository.
@@ -157,11 +169,11 @@ You can check the second commit yourself:
 git show --stat 887bba8 -- app/service.py app/routes.py app/main.py app/models.py
 ```
 
-It prints nothing: **the service, the routes, the app setup and the models did not change by a single line.** The only existing application file that changed was `app/storage.py`.
+It prints nothing: **the service, the routes, the app setup and the models did not change by a single line.** The only existing application file that changed was `app/storage.py`. (Later, as a separate extra, I extended `/health` to check the database. That was a new feature, not part of the storage swap.)
 
 ## Automated tests
 
-The **same 16 API tests run against all three repositories**: memory, SQLite and Postgres. Identical results from three storage engines is the proof that they follow one interface. Four more tests cover what only real databases add: data surviving an app restart in SQLite and in Postgres, the API and the SQLite file showing the same rows, and Postgres's `CHECK` constraint rejecting an empty title (52 tests in total).
+The **same 16 API tests run against all three repositories**: memory, SQLite and Postgres. Identical results from three storage engines is the proof that they follow one interface. Four more tests cover what only real databases add: data surviving an app restart in SQLite and in Postgres, the API and the SQLite file showing the same rows, and Postgres's `CHECK` constraint rejecting an empty title, plus the health check returning 503 when the database is down (53 tests in total).
 
 ```bash
 pytest                                   # memory and SQLite (no database needed)
@@ -201,6 +213,18 @@ curl localhost:8000/tasks          # still there
 ```
 
 Only `docker compose down -v` deletes the volume, and with it the data.
+
+## Stretch: a health check that pings the database
+
+`GET /health` runs `SELECT 1` through the repository. Real output with Postgres running, then stopped, then started again:
+
+```text
+db up:   {"status":"ok","db":"ok"} [200]
+db down: {"status":"error","db":"unreachable"} [503]
+db back: {"status":"ok","db":"ok"} [200]
+```
+
+A load balancer calls this endpoint every few seconds and stops sending traffic to any copy of the app that answers 503, so users never reach a server whose database is down.
 
 ## Stretch: an index with EXPLAIN ANALYZE
 

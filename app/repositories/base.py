@@ -21,6 +21,9 @@ class TaskRepository(Protocol):
     def close(self) -> None:
         """Release connections on shut-down."""
 
+    def ping(self) -> bool:
+        """True if the storage answers a trivial query (used by the health check)."""
+
     def list_all(self, done: bool | None = None, search: str | None = None) -> list[dict]:
         """All tasks ordered by id, optionally filtered by done and a case-insensitive title search."""
 

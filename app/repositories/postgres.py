@@ -6,6 +6,7 @@ so the service and the routes do not change when this one is used.
 
 from pathlib import Path
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -25,6 +26,13 @@ class PostgresTaskRepository:
 
     def close(self) -> None:
         self.pool.close()
+
+    def ping(self) -> bool:
+        try:
+            with self.pool.connection(timeout=2) as conn:
+                return conn.execute("SELECT 1 AS ok").fetchone()["ok"] == 1
+        except (psycopg.Error, Exception):
+            return False
 
     def list_all(self, done: bool | None = None, search: str | None = None) -> list[dict]:
         sql, conditions, params = f"SELECT {COLUMNS} FROM tasks", [], []

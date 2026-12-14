@@ -50,7 +50,7 @@ def client(request, tmp_path, monkeypatch):
 
 def test_root_and_health(client):
     assert client.get("/").status_code == 200
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "db": "ok"}
 
 
 def test_list_and_get_one(client):
@@ -175,3 +175,13 @@ def test_postgres_rejects_an_empty_title_even_without_the_service():
             repository.add("   ")
     finally:
         repository.close()
+
+
+def test_health_reports_503_when_the_database_is_down(tmp_path, monkeypatch):
+    repository = InMemoryTaskRepository()
+    monkeypatch.setattr(repository, "ping", lambda: False)  # simulate a database that stopped answering
+    monkeypatch.setattr(storage, "create_repository", lambda: repository)
+    with TestClient(app) as test_client:
+        response = test_client.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "error", "db": "unreachable"}

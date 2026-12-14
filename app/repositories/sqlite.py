@@ -46,6 +46,13 @@ class SqliteTaskRepository:
     def close(self) -> None:
         pass  # a new connection is opened and closed for every call
 
+    def ping(self) -> bool:
+        try:
+            with closing(self._connect()) as conn:
+                return conn.execute("SELECT 1").fetchone()[0] == 1
+        except sqlite3.Error:
+            return False
+
     def list_all(self, done: bool | None = None, search: str | None = None) -> list[dict]:
         sql, conditions, params = "SELECT id, title, done FROM tasks", [], []
         if done is not None:

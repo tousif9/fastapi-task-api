@@ -15,6 +15,9 @@ class InMemoryTaskRepository:
     def close(self) -> None:
         pass
 
+    def ping(self) -> bool:
+        return True  # a Python list is always reachable
+
     def list_all(self, done: bool | None = None, search: str | None = None) -> list[dict]:
         result = [dict(task) for task in self._tasks]
         if done is not None:

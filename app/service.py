@@ -50,6 +50,9 @@ class TaskService:
         if not self.repository.delete(task_id):
             raise TaskNotFound(task_id)
 
+    def database_ok(self) -> bool:
+        return self.repository.ping()
+
     def stats(self) -> dict:
         total, finished = self.repository.stats()
         return {"total": total, "done": finished, "open": total - finished}

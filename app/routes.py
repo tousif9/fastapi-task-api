@@ -1,6 +1,7 @@
 """HTTP endpoints. Each route only translates HTTP to a service call and back."""
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 
 from app.models import Error, Stats, Task, TaskCreate, TaskUpdate
 from app.service import TaskService
@@ -23,10 +24,15 @@ def root():
     return {"name": "Task API", "version": "1.0", "endpoints": ["/tasks", "/stats", "/reset"]}
 
 
-@router.get("/health", tags=["About"], summary="Check the server is alive")
-def health():
-    """Returns {"status": "ok"} while the server is running."""
-    return {"status": "ok"}
+@router.get("/health", tags=["About"], summary="Check the server and its database")
+def health(service: TaskService = Depends(get_service)):
+    """Runs SELECT 1 against the database. 200 with db "ok" when it answers, 503 with db "unreachable" when it does not.
+
+    A load balancer calls this every few seconds and stops sending traffic to any copy of the app that returns 503.
+    """
+    if service.database_ok():
+        return {"status": "ok", "db": "ok"}
+    return JSONResponse(status_code=503, content={"status": "error", "db": "unreachable"})
 
 
 @router.get("/tasks", tags=["Tasks"], summary="List tasks", response_model=list[Task])
