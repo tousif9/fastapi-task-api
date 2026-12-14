@@ -1,65 +1,71 @@
 # Task API
 
-A small REST API for a to-do list, built with **Python, FastAPI and SQLite**. It supports the four CRUD operations (create, read, update and delete), validates every request, returns the correct HTTP status codes and documents itself with Swagger UI. Tasks are stored in a SQLite database, so they survive a server restart.
+A small REST API for a to-do list, built with **Python, FastAPI and PostgreSQL**. It supports the four CRUD operations (create, read, update and delete), validates every request, returns the correct HTTP status codes and documents itself with Swagger UI. Postgres runs in Docker with a volume, so tasks survive restarts of both the app and the database container.
 
-Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track: Week 2 (BE-01, the in-memory API) and Week 3 (A2, moving storage to SQLite).
+Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track: Week 2 (BE-01, the in-memory API), Week 3 (A2, SQLite) and Week 4 (Postgres in Docker).
 
 ![Swagger UI showing every endpoint](docs/swagger-ui.png)
 
-## Run it
+## Run it: the whole stack with one command
 
-Requires **Python 3.10 or newer**.
+Requires **Docker Desktop** (or Docker Engine with Compose).
 
 ```bash
 git clone https://github.com/tousif9/fastapi-task-api.git
 cd fastapi-task-api
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+docker compose up --build
+```
+
+This starts two containers: **db** (PostgreSQL 16 with the named volume `pgdata`) and **app** (this API). The app waits until Postgres passes its health check. The API runs at **http://localhost:8000** and the interactive docs at **http://localhost:8000/docs**.
+
+Change `POSTGRES_PASSWORD` in `.env` before you run it, and keep the same password in `DATABASE_URL`.
+
+### Run the app on your machine instead (for development)
+
+Start only the database in Docker, then run the API with Python 3.10 or newer:
+
+```bash
+docker compose up -d db
 python -m venv .venv
-```
-
-Activate the virtual environment:
-
-- **Windows (PowerShell):** `.venv\Scripts\Activate.ps1`
-- **macOS / Linux:** `source .venv/bin/activate`
-
-Install the dependencies:
-
-```bash
+.venv\Scripts\Activate.ps1     # macOS / Linux: source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-Then start the server with **one command**:
-
-```bash
 fastapi dev main.py
 ```
 
-The API runs at **http://localhost:8000** and the interactive docs at **http://localhost:8000/docs**.
+The app reads `DATABASE_URL` from `.env`, which points at `localhost:5432`.
 
-On the first run the server creates `tasks.db`, creates the `tasks` table and adds 3 example tasks. There is no database to install and no manual setup.
+## Architecture: routes → service → repository
 
-## Storage: why SQLite
+```text
+app/
+├── routes.py        HTTP only: turns requests into service calls and results into responses
+├── service.py       The rules: empty titles are rejected, unknown ids are 404, update needs title and/or done
+├── repositories/
+│   ├── base.py      The TaskRepository interface every storage class follows
+│   ├── memory.py    A Python list (Week 2)
+│   ├── sqlite.py    A SQLite file (Week 3)
+│   └── postgres.py  A PostgreSQL server (Week 4)
+├── storage.py       The ONE file that decides which repository the app uses
+└── main.py          Creates the app, wires the service to the repository, maps errors to JSON
+```
 
-The API stores its tasks in **SQLite**, a database that is a single file on disk.
+The routes only know the service, and the service only knows the `TaskRepository` interface. None of them knows which database is behind it.
 
-- **Single file, zero setup:** there is no database server to install or run. Python's built-in `sqlite3` module opens the file, and the file is created automatically if it is missing.
-- **Survives restarts:** tasks are written to disk, so stopping and starting the server no longer loses them.
-- **Real SQL:** every endpoint runs a real query (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) with `?` placeholders. User input is passed separately and never glued into the SQL text, which prevents SQL injection.
+## Storage: PostgreSQL in Docker
 
-**Where the database lives:** `tasks.db` in the project folder. It is listed in `.gitignore`, so each clone starts fresh with the 3 example tasks. Delete the file and restart the server to reset everything.
-
-The table:
+- **The table** is created by one SQL file, [`db/init.sql`](db/init.sql). Postgres runs it automatically when the volume is first created, and the app runs it again on every start-up. It uses `IF NOT EXISTS` and seeds the 3 example tasks only when the table is empty, so it is safe to run any number of times.
+- **The connection string** comes from `.env`, which is gitignored. [`.env.example`](.env.example) is committed so anyone can create their own `.env` in one step.
+- **The volume** `pgdata` holds the database files outside the container, so stopping, removing or rebuilding the containers does not delete the data.
+- **Safety:** every query uses `%s` parameters, never string building. The table also has a `CHECK` constraint, so an empty title is rejected by the database itself as a second line of defence.
 
 ```sql
 CREATE TABLE IF NOT EXISTS tasks (
-    id    INTEGER PRIMARY KEY,   -- SQLite hands out the ids
-    title TEXT    NOT NULL,
-    done  INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))  -- stored as 0/1, returned as false/true
+    id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title TEXT    NOT NULL CHECK (length(trim(title)) > 0),
+    done  BOOLEAN NOT NULL DEFAULT FALSE
 );
 ```
-
-The 3 example tasks are seeded **only when the table is empty**, so restarting never duplicates them.
-
-![tasks.db open in DB Browser for SQLite](docs/db-browser.png)
 
 ## Endpoints
 
@@ -138,70 +144,80 @@ FastAPI generates the documentation from the code. Each endpoint has a summary, 
 
 ![Creating a task with Try it out in Swagger UI](docs/swagger-try-it-out.png)
 
-## Automated tests
+## Proof that switching storage changed only one file
 
-`test_main.py` covers every endpoint, every status code and every validation rule, plus persistence (17 tests). Each test runs against its own temporary `tasks.db`.
+To be honest about the starting point: my Week 3 (A2) version did **not** have layers yet. The SQL lived inside the route functions in one `main.py`. So I did this in two separate commits, and the git history shows both:
+
+1. **`Refactor: split into routes, service and repository layers (no behaviour change)`**: I moved the existing SQLite code behind a `TaskRepository` interface. Every test still passed afterwards, so the API behaved exactly as before.
+2. **`Postgres repository: swap storage in app/storage.py only (service and routes unchanged)`**: I added `postgres.py` and `db/init.sql`, then changed `create_repository()` in `app/storage.py` to return the Postgres repository.
+
+You can check the second commit yourself:
 
 ```bash
-pytest
+git show --stat 887bba8 -- app/service.py app/routes.py app/main.py app/models.py
 ```
 
-## Proof that the API did not change
+It prints nothing: **the service, the routes, the app setup and the models did not change by a single line.** The only existing application file that changed was `app/storage.py`.
 
-The 13 tests I wrote for the in-memory version in Week 2 still pass against SQLite, and I did not change a single one of them. Only the setup changed: each test now starts with a fresh temporary database. Identical tests passing is the proof that storage is just an implementation detail: clients send the same requests and get the same responses, whether the tasks live in a Python list or in `tasks.db`. I added 4 new tests for what SQLite adds: the seed runs only once, a task survives a restart, the API and the database show the same rows, and a SQL injection attempt in `?search=` is treated as plain text.
+## Automated tests
 
-**Extras done in SQL:** `?search=` uses `WHERE title LIKE ?`, `?done=` uses `WHERE done = ?`, and `/stats` uses `SELECT COUNT(*)` and `SUM(done)` instead of counting in Python.
+The **same 16 API tests run against all three repositories**: memory, SQLite and Postgres. Identical results from three storage engines is the proof that they follow one interface. Four more tests cover what only real databases add: data surviving an app restart in SQLite and in Postgres, the API and the SQLite file showing the same rows, and Postgres's `CHECK` constraint rejecting an empty title (52 tests in total).
 
-**Index:** `idx_tasks_done` on the `done` column lets SQLite find finished or open tasks without reading every row, which matters once the table grows. (A `LIKE '%word%'` search cannot use a normal index, because the word can appear anywhere in the title.)
-
-**Transaction:** creating the table and seeding the 3 tasks run inside one transaction, and so does `/reset`. If anything fails halfway, nothing is saved, so the database can never end up with only one or two of the example tasks.
-
-## Persistence: the mortality experiment again
-
-**Week 2 (memory):** I created a task, so `/stats` showed 4 tasks, then restarted the server: only the 3 example tasks were left, because the list lived in the server's memory.
-
-**Week 3 (SQLite):** I ran the same experiment. I created "Walk the dog" and marked it done, stopped the server and started it again. `GET /tasks/4` still returned `{"id":4,"title":"Walk the dog","done":true}`. The task now lives in `tasks.db` on disk, not in the program's memory.
-
-## Exploring the database by hand
-
-I opened `tasks.db` in **DB Browser for SQLite** and ran these queries in its **Execute SQL** tab:
-
-```sql
-SELECT * FROM tasks;                -- list every task
-SELECT * FROM tasks WHERE done = 1; -- only completed tasks
-SELECT COUNT(*) FROM tasks;         -- how many tasks are there?
-UPDATE tasks SET done = 1;          -- mark every task completed
-DELETE FROM tasks WHERE done = 1;   -- delete all completed tasks
+```bash
+pytest                                   # memory and SQLite (no database needed)
+# also run them against Postgres, using a separate test database:
+TEST_DATABASE_URL=postgresql://tasks:change-me@localhost:5432/tasks_test pytest
 ```
 
-**Example query:** `SELECT * FROM tasks WHERE done = 1;` returned one row: task 3, "Read about HTTP status codes", the only example task that starts as finished.
+## Persistence across an app and database restart
 
-After running `UPDATE tasks SET done = 1;` I called `GET /tasks` and every task showed `"done": true` straight away, without restarting the server. The API and DB Browser read the same file, so there is nothing to sync: `tasks.db` is the single source of truth.
-
-## Project structure
+**How I checked it:** I created a task, marked it done, stopped the app, restarted the PostgreSQL server, started the app again and listed the tasks. This is the real output:
 
 ```text
-fastapi-task-api/
-├── main.py            The API: SQLite storage, models, error handling and endpoints
-├── test_main.py       Automated tests (pytest)
-├── requirements.txt   Dependencies
-├── docs/              Swagger and DB Browser screenshots
-└── tasks.db           The database (created on first run, not committed)
+$ curl -s localhost:8000/tasks
+[{"id":1,"title":"Buy milk","done":false},{"id":2,"title":"Finish BE-01 assignment","done":false},{"id":3,"title":"Read about HTTP status codes","done":true}]
+$ curl -s -X POST localhost:8000/tasks -H "Content-Type: application/json" -d "{\"title\":\"Survive a restart\"}"
+{"id":4,"title":"Survive a restart","done":false}
+$ curl -s -X PUT localhost:8000/tasks/4 -H "Content-Type: application/json" -d "{\"done\":true}"
+{"id":4,"title":"Survive a restart","done":true}
+# stop the app and restart the Postgres server
+$ curl -s localhost:8000/tasks
+[{"id":1,"title":"Buy milk","done":false},{"id":2,"title":"Finish BE-01 assignment","done":false},{"id":3,"title":"Read about HTTP status codes","done":true},{"id":4,"title":"Survive a restart","done":true}]
+$ curl -s localhost:8000/stats
+{"total":4,"done":2,"open":2}
 ```
+
+Task 4 was still there with `done: true`, and `/stats` counted it. I also queried the table directly with `psql`, and it showed the same 4 rows. The data lives in the database, not in the app's memory.
+
+**The same check with Docker Compose:**
+
+```bash
+curl -X POST localhost:8000/tasks -H "Content-Type: application/json" -d '{"title":"Survive a restart"}'
+docker compose restart app db      # restart both containers
+curl localhost:8000/tasks          # the new task is still listed
+docker compose down                # removes the containers, keeps the pgdata volume
+docker compose up -d
+curl localhost:8000/tasks          # still there
+```
+
+Only `docker compose down -v` deletes the volume, and with it the data.
+
+## Stretch: an index with EXPLAIN ANALYZE
+
+`?search=` runs `title ILIKE '%word%'`, which a normal index cannot speed up. I added a trigram index (`pg_trgm`) and measured the query on a table seeded with 200,004 rows: **46.6 ms → 0.165 ms**, from a full scan to an index scan. The full `EXPLAIN ANALYZE` output before and after is in [docs/indexing.md](docs/indexing.md).
 
 ## What I learned
 
 - How an HTTP method and a path together define an endpoint, and how CRUD maps onto POST, GET, PUT and DELETE
-- Why status codes matter: machines read `201`, `204`, `400` and `404`, not the message text
-- Validating input on the server instead of trusting the client
-- Returning one consistent error format (`{"error": "..."}`) and keeping the docs accurate, including replacing FastAPI's default `422` with `400`
-- Why in-memory data is not enough, and how moving to SQLite gives persistence
-- Changing only the storage layer while the endpoints and their responses stay exactly the same
-- Writing parameterized SQL queries and using a transaction so the seed is all-or-nothing
+- Returning one consistent error format (`{"error": "..."}`) and replacing FastAPI's default `422` with `400`
+- Why layers matter: once storage sits behind an interface, moving from a list to SQLite to Postgres changes one wiring file
+- Running Postgres in Docker with a named volume, and starting app and database together with Docker Compose and a health check
+- Keeping secrets in `.env` (gitignored) and sharing the shape of the configuration through `.env.example`
+- Reading `EXPLAIN ANALYZE` output to prove that an index is actually used
 
 ## Limitations
 
-- SQLite allows only one writer at a time, which is fine for this API but not for a busy multi-user service (that would need PostgreSQL).
-- Changing the table's columns has to be done by hand, because there are no migrations yet.
+- There are no migrations yet. Changing the table means editing `init.sql` by hand, and an existing volume does not pick up new columns.
 - There is no authentication, so anyone who can reach the server can change the list.
 - `/tasks` returns every task at once, with no pagination.
+- Redis (the other stretch goal) is not added yet. It comes with caching in Week 5.
