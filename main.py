@@ -152,6 +152,19 @@ def clean_title(title: str) -> str:
     return title
 
 
+def row_to_task(row: sqlite3.Row) -> dict:
+    """Turns a database row into the JSON shape clients get. done goes from 0/1 to false/true."""
+    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+
+
+def fetch_task(conn: sqlite3.Connection, task_id: int) -> dict:
+    """Reads one task from the database, or raises 404 if no row has this id."""
+    row = conn.execute("SELECT id, title, done FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    return row_to_task(row)
+
+
 def find_task(task_id: int) -> dict:
     for task in tasks:
         if task["id"] == task_id:
@@ -178,18 +191,27 @@ def health():
 @app.get("/tasks", tags=["Tasks"], summary="List tasks", response_model=list[Task])
 def list_tasks(done: bool | None = None, search: str | None = None):
     """Returns every task. Optional filters: ?done=true or ?done=false, and ?search=word (case-insensitive)."""
-    result = tasks
+    # The filtering happens in SQL, not in a Python loop. Values always go in as ? parameters.
+    sql = "SELECT id, title, done FROM tasks"
+    conditions, params = [], []
     if done is not None:
-        result = [task for task in result if task["done"] == done]
+        conditions.append("done = ?")
+        params.append(int(done))
     if search:
-        result = [task for task in result if search.lower() in task["title"].lower()]
-    return result
+        conditions.append("title LIKE ?")  # LIKE ignores case for English letters in SQLite
+        params.append(f"%{search}%")
+    if conditions:
+        sql += " WHERE " + " AND ".join(conditions)
+    sql += " ORDER BY id"
+    with closing(connect()) as conn:
+        return [row_to_task(row) for row in conn.execute(sql, params)]
 
 
 @app.get("/tasks/{task_id}", tags=["Tasks"], summary="Get one task", response_model=Task, responses=NOT_FOUND)
 def get_task(task_id: int):
     """Returns the task with this id, or 404 if it does not exist."""
-    return find_task(task_id)
+    with closing(connect()) as conn:
+        return fetch_task(conn, task_id)
 
 
 @app.post("/tasks", tags=["Tasks"], summary="Create a task", status_code=201, response_model=Task, responses=BAD_REQUEST)
