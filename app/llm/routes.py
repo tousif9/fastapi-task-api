@@ -13,6 +13,6 @@ BAD_INPUT = {400: {"model": Error, "description": "Missing, empty, too long or w
 
 
 @router.post("/tasks/triage", tags=["AI triage"], summary="Turn a messy note into a clean task suggestion",
-             response_model=TriageResult, responses=BAD_INPUT)
+             responses=BAD_INPUT)  # Stage 2: raw text for inspection; Stage 3 restores response_model=TriageResult
 def triage_note(body: TriageRequest):
     return triage_service.triage(body.text)
