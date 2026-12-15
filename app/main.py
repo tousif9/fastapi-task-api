@@ -75,7 +75,9 @@ def openapi_without_422():
         schema = FastAPI.openapi(app)
         for path in schema["paths"].values():
             for operation in path.values():
-                operation.get("responses", {}).pop("422", None)
+                default = operation.get("responses", {}).get("422", {})
+                if "HTTPValidationError" in str(default):  # only FastAPI's automatic 422, not a real one
+                    operation["responses"].pop("422")
         for name in ("HTTPValidationError", "ValidationError"):
             schema.get("components", {}).get("schemas", {}).pop(name, None)
         app.openapi_schema = schema
