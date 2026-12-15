@@ -17,8 +17,19 @@ def load_prompt() -> str:
     return PROMPT_FILE.read_text(encoding="utf-8")
 
 
+TIMEOUT_SECONDS = 30.0  # the SDK default is 10 minutes, which is not a timeout for an HTTP endpoint
+
+
 def make_client() -> OpenAI:
-    return OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"])
+    # max_retries=0 turns off the SDK's own 2 silent retries. The retry policy lives in one place,
+    # app/llm/retry.py, so one request can never quietly become six calls.
+    return OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"],
+                  timeout=TIMEOUT_SECONDS, max_retries=0)
+
+
+def llm_enabled() -> bool:
+    """The kill switch: LLM_ENABLED=false stops every model call without a deploy."""
+    return os.environ.get("LLM_ENABLED", "true").strip().lower() not in {"false", "0", "no", "off"}
 
 
 def model_name() -> str:

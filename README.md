@@ -261,3 +261,7 @@ curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application
 # broken on purpose -> 400 naming the field, and no model call is spent
 curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application/json" -d '{"txt":"oops"}'
 ```
+
+### Retries: I turned the SDK's off
+
+The `openai` SDK quietly retries twice and waits up to 10 minutes by default. I set `max_retries=0` and `timeout=30.0` on the client, so the only retry policy is mine, in one file ([`app/llm/retry.py`](app/llm/retry.py)). It retries timeouts, lost connections, 429 and 5xx up to 3 times, waiting 1 s, 2 s and 4 s plus jitter, and obeys `Retry-After` when the provider sends it. It never retries 400, 401, 403 or 404.

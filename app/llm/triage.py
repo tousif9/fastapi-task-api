@@ -17,6 +17,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.llm import client as llm
+from app.llm import retry
 from app.llm.schema import Category, Priority, TriageResult
 
 QUARANTINE_FILE = Path(__file__).resolve().parents[2] / "logs" / "quarantine.jsonl"
@@ -53,13 +54,29 @@ def build_messages(text: str) -> list[dict]:
     ]
 
 
-def ask_model(messages: list[dict]) -> str:
-    response = llm.make_client().chat.completions.create(
-        model=llm.model_name(),
-        messages=messages,
-        temperature=0,  # same note, same answer: this is classification, not creative writing
+def ask_model(messages: list[dict], repair: bool = False) -> str:
+    client, model = llm.make_client(), llm.model_name()
+    response = retry.call_with_retries(
+        lambda: client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=0,  # same note, same answer: this is classification, not creative writing
+        ),
+        context={"prompt_version": llm.PROMPT_VERSION, "model": model, "repair": repair},
     )
     return response.choices[0].message.content or ""
+
+
+def fallback(text: str) -> TriageResult:
+    """What the kill switch returns: deterministic, schema-valid and honest about being a fallback."""
+    title = " ".join(text.split())[:60]
+    return TriageResult(
+        title=title if len(title) >= 3 else "Untitled task",
+        category=Category.other,
+        priority=Priority.normal,
+        confidence=0.0,
+        reason="AI triage is switched off, so please categorise this task yourself.",
+    )
 
 
 def parse_json(raw: str) -> dict:
@@ -102,13 +119,16 @@ def quarantine(text: str, attempts: list[dict]) -> None:
 
 
 def triage(text: str) -> TriageResult:
+    if not llm.llm_enabled():
+        retry.log.info(json.dumps({"event": "llm_disabled", "prompt_version": llm.PROMPT_VERSION}))
+        return fallback(text)
     if stub_enabled():
         return STUB_RESULT
 
     messages = build_messages(text)
     attempts = []
     for attempt in (1, 2):  # the first answer, then exactly one repair
-        raw = ask_model(messages)
+        raw = ask_model(messages, repair=attempt == 2)
         try:
             return check(raw)
         except (ValueError, ValidationError) as exc:
