@@ -62,7 +62,7 @@ def ask_model(messages: list[dict], repair: bool = False) -> str:
             messages=messages,
             temperature=0,  # same note, same answer: this is classification, not creative writing
         ),
-        context={"prompt_version": llm.PROMPT_VERSION, "model": model, "repair": repair},
+        context={"prompt_version": llm.prompt_version(), "model": model, "repair": repair},
     )
     return response.choices[0].message.content or ""
 
@@ -110,7 +110,7 @@ def quarantine(text: str, attempts: list[dict]) -> None:
     QUARANTINE_FILE.parent.mkdir(parents=True, exist_ok=True)
     line = {
         "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "prompt_version": llm.PROMPT_VERSION,
+        "prompt_version": llm.prompt_version(),
         "input": text,
         "attempts": attempts,
     }
@@ -120,7 +120,7 @@ def quarantine(text: str, attempts: list[dict]) -> None:
 
 def triage(text: str) -> TriageResult:
     if not llm.llm_enabled():
-        retry.log.info(json.dumps({"event": "llm_disabled", "prompt_version": llm.PROMPT_VERSION}))
+        retry.log.info(json.dumps({"event": "llm_disabled", "prompt_version": llm.prompt_version()}))
         return fallback(text)
     if stub_enabled():
         return STUB_RESULT

@@ -8,13 +8,18 @@ from openai import OpenAI
 
 load_dotenv()
 
-PROMPT_VERSION = "triage-v1"
-PROMPT_FILE = Path(__file__).resolve().parents[2] / "prompts" / f"{PROMPT_VERSION}.md"
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
+DEFAULT_PROMPT_VERSION = "triage-v1"
+
+
+def prompt_version() -> str:
+    """Which prompt file to use. LLM_PROMPT_VERSION=triage-v2 would try a new prompt without a code change."""
+    return os.environ.get("LLM_PROMPT_VERSION", DEFAULT_PROMPT_VERSION)
 
 
 def load_prompt() -> str:
     """Prompts are code: they live in a versioned file, never in a string inside a route."""
-    return PROMPT_FILE.read_text(encoding="utf-8")
+    return (PROMPTS_DIR / f"{prompt_version()}.md").read_text(encoding="utf-8")
 
 
 TIMEOUT_SECONDS = 30.0  # the SDK default is 10 minutes, which is not a timeout for an HTTP endpoint
