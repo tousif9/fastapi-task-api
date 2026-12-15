@@ -249,3 +249,15 @@ A load balancer calls this endpoint every few seconds and stops sending traffic 
 ## Week 7: an LLM behind the API (`POST /tasks/triage`)
 
 What it does and why is in [JOB-CARD.md](JOB-CARD.md). The model is reached through three environment variables, `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`, and those three values are the only difference between a model on my laptop and one in a datacentre. That's why no provider is hard-coded anywhere.
+
+### Try it in five seconds
+
+Start the API without a database or a model: `LLM_STUB=1 STORAGE=memory fastapi dev main.py` (in PowerShell, `$env:LLM_STUB="1"; $env:STORAGE="memory"; fastapi dev main.py`).
+
+```bash
+# valid -> 200 and the five promised fields
+curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application/json" -d '{"text":"finish OOP lab before friday!! super urgent"}'
+
+# broken on purpose -> 400 naming the field, and no model call is spent
+curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application/json" -d '{"txt":"oops"}'
+```

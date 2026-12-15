@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import storage
+from app.llm.routes import router as triage_router
 from app.routes import router
 from app.service import InvalidInput, TaskNotFound, TaskService
 
@@ -34,6 +35,7 @@ app = FastAPI(
     ),
 )
 app.include_router(router)
+app.include_router(triage_router)
 
 
 # ---------------------------------------------------------------------------
