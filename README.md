@@ -245,3 +245,7 @@ A load balancer calls this endpoint every few seconds and stops sending traffic 
 - There is no authentication, so anyone who can reach the server can change the list.
 - `/tasks` returns every task at once, with no pagination.
 - Redis (the other stretch goal) is not added yet. It comes with caching in Week 5.
+
+## Week 7: an LLM behind the API (`POST /tasks/triage`)
+
+What it does and why is in [JOB-CARD.md](JOB-CARD.md). The model is reached through three environment variables, `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`, and those three values are the only difference between a model on my laptop and one in a datacentre. That's why no provider is hard-coded anywhere.
