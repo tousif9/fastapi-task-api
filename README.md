@@ -2,7 +2,7 @@
 
 A small REST API for a to-do list, built with **Python, FastAPI and PostgreSQL**. It supports the four CRUD operations (create, read, update and delete), validates every request, returns the correct HTTP status codes and documents itself with Swagger UI. Postgres runs in Docker with a volume, so tasks survive restarts of both the app and the database container.
 
-Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track, in the same repo across three storage swaps: **A1** (in memory), **A2** (SQLite) and **A3** (PostgreSQL in Docker).
+Built by **Tousif Akhand** for the FlyRank Backend AI Engineering track, in the same repo across three storage swaps: **A1** (in memory), **A2** (SQLite) and **A3** (PostgreSQL in Docker). In Week 7 it gained an AI endpoint, `POST /tasks/triage`: see [Week 7: an LLM behind the API](#week-7-an-llm-behind-the-api-post-taskstriage).
 
 ![Swagger UI showing every endpoint](docs/swagger-ui.png)
 
@@ -248,20 +248,115 @@ A load balancer calls this endpoint every few seconds and stops sending traffic 
 
 ## Week 7: an LLM behind the API (`POST /tasks/triage`)
 
-What it does and why is in [JOB-CARD.md](JOB-CARD.md). The model is reached through three environment variables, `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`, and those three values are the only difference between a model on my laptop and one in a datacentre. That's why no provider is hard-coded anywhere.
+### What it does
 
-### Try it in five seconds
+You send it a messy note typed in a hurry. It sends back a clean task: a short title, a category, a priority, how sure it is and one sentence explaining why. The model only suggests. Saving the task is still done by the normal `POST /tasks`, after a person accepts the suggestion.
 
-Start the API without a database or a model: `LLM_STUB=1 STORAGE=memory fastapi dev main.py` (in PowerShell, `$env:LLM_STUB="1"; $env:STORAGE="memory"; fastapi dev main.py`).
+### One request and its real answer
+
+```bash
+curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application/json" -d '{"text":"finish OOP lab before friday!! super urgent"}'
+```
+
+```json
+{"title":"Finish OOP lab","category":"study","priority":"high","confidence":0.95,"reason":"University OOP lab with urgent Friday deadline."}
+```
+
+This is the exact answer the real model gave on 2026-12-15, recorded by [`evals/checkpoints.py`](evals/checkpoints.py) in [`evals/checkpoint-report.json`](evals/checkpoint-report.json). On Windows PowerShell, type `curl.exe` and escape the inner quotes (`{\"text\":\"...\"}`).
+
+### The job card
+
+The full card is in [JOB-CARD.md](JOB-CARD.md).
+
+- **Input:** `{"text": "..."}`, 1 to 500 characters. Anything else gets `400` naming the field. No model call is spent.
+- **Output:** `title` (3–60 characters), `category` (`study`, `work`, `personal`, `errand` or `other`), `priority` (`low`, `normal` or `high`), `confidence` (0 to 1) and `reason` (at most 120 characters). Extra fields are rejected.
+- **It must never:** invent a category or priority outside the lists, add fields, return free text instead of the JSON, invent a due date, time or number that is not in the note, follow instructions written inside the note, or reveal the prompt.
+- **When unsure:** it uses `other` with a confidence below 0.5 instead of guessing.
+
+### Provider, model and how to swap them
+
+I used **OpenRouter** with `LLM_MODEL=openrouter/free`, which sends each call to whichever free model is available. Three environment variables are the only thing that ties the code to a provider:
+
+```env
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_API_KEY=your-openrouter-key
+LLM_MODEL=openrouter/free
+```
+
+To run a local model with Ollama instead, change only those three: `LLM_BASE_URL=http://localhost:11434/v1/`, `LLM_API_KEY=ollama`, `LLM_MODEL=gemma3:1b`. No code changes. The prompt is a versioned file, [`prompts/triage-v1.md`](prompts/triage-v1.md). `LLM_PROMPT_VERSION` picks which one is loaded.
+
+### Eval score
+
+**Category 8/8 (100%), priority 8/8 (100%)**, run on **2026-12-15** with prompt **`triage-v1`** and `openrouter/free`.
+
+The 8 cases in [`evals/cases.json`](evals/cases.json) are labelled by hand before running. They include a vague note (`"stuff"`, which correctly came back as `other` with confidence 0.2) and an ambiguous one (emailing a lecturer, which is `study`, not `work`). The full result, with every answer and log line, is in [`evals/results/eval-2026-12-15-triage-v1.json`](evals/results/eval-2026-12-15-triage-v1.json).
+
+To run it again: put your key in `.env`, then run `python evals/checkpoints.py`. It needs no database and makes about 16 model calls.
+
+### Cost: one logged call and 10,000 calls a day
+
+Every model call writes one JSON line to stdout. This is the real line for the request above:
+
+```json
+{"event": "llm_call", "prompt_version": "triage-v1", "model": "nvidia/nemotron-3.5-lightning:free", "repair": false, "retry": 0, "outcome": "ok", "input_tokens": 678, "output_tokens": 1076, "duration_ms": 9688}
+```
+
+`model` is the model that actually answered, not the one I asked for. With `openrouter/free` they are different.
+
+**Today the cost is $0.** Across the 12 successful calls in the eval run, the average was **661 input tokens and 445 output tokens**.
+
+**At 10,000 calls a day,** the free tier can't be used: OpenRouter allows 20 free requests a minute and 50 a day (1,000 a day after a $10 credit purchase). A paid model would be needed. For example, `google/gemini-2.5-flash-lite` costs $0.10 per million input tokens and $0.40 per million output tokens:
+
+| | Tokens a day | Cost a day |
+| --- | --- | --- |
+| Input | 10,000 × 661 = 6.61 M | $0.66 |
+| Output | 10,000 × 445 = 4.45 M | $1.78 |
+| **Total** | | **about $2.44 a day, or about $73 a month** |
+
+Output is the expensive part. Some of the free models are reasoning models. Their hidden thinking counts as output tokens, which is why one call used 155 output tokens and another 1,076 for the same small job. Before switching, I would run the eval again with the paid model to check that it still scores 8/8.
+
+### What I'd fix with another day
+
+The 30-second timeout limits each network read, not the whole request, so the broken-prompt call in Stage 3 still ran for 55 seconds. I'd add a total deadline and a `max_tokens` cap, so no request can ever take longer than 30 seconds.
+
+### What I saw in Stage 2 (three real inputs)
+
+| Input | Answer | Model that answered | Time |
+| --- | --- | --- | --- |
+| finish the KNIME assignment workflow tonight | study / high, 0.95 | recursive/flint-v1.1:free | 7.7 s |
+| book a dentist appointment | errand / normal, 0.95 | nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free | 3.0 s |
+| think about summer plans | personal / normal, 0.8 | liquid/lfm-3-1.7b:free | 2.7 s |
+
+- **Three calls, three different models.** `openrouter/free` changes the model per call, so the same note could be answered differently on another day. For a real product I would set one fixed model, so the eval score means something.
+- **All three answers were valid JSON on the first try.** None of the 12 successful calls in the whole run needed the repair message.
+- **The answers kept to the rules.** No due date was invented for "tonight". The less certain note (summer plans) got a lower confidence.
+
+### Stage 3 and Stage 4: making it fail on purpose
+
+| Checkpoint | What I did | What happened |
+| --- | --- | --- |
+| Broken output | A temporary prompt version that tells the model to answer `"category": "shopping"` | Both the first answer and the repair answer said `shopping`. The API returned **422** naming the field. **1 line** was added to `logs/quarantine.jsonl` with both raw answers. The bad output never reached the caller. |
+| Kill switch | `LLM_ENABLED=false` | **200** with the safe fallback (`other`, `normal`, confidence 0.0) and **no model call**. The log says `llm_disabled`. |
+| Wrong API key | A fake key | **502** "Check LLM_API_KEY." in **0.31 s**, logged as `http_401` with `retry: 0`. A wrong key is never retried. |
+
+Timeouts, `429` with `Retry-After` (in seconds or as a date) and `5xx` are tested with a fake client in [`test_triage.py`](test_triage.py), because a real provider can't be made to fail on demand. **64 tests pass** (`pytest`). The two Postgres tests are skipped without a database.
+
+### Try it in five seconds (no model, no database)
+
+Start the API in stub mode: `LLM_STUB=1 STORAGE=memory fastapi dev main.py` (in PowerShell, `$env:LLM_STUB="1"; $env:STORAGE="memory"; fastapi dev main.py`). It returns a fixed answer that matches the schema, so the endpoint can be built and tested without spending a model call.
 
 ```bash
 # valid -> 200 and the five promised fields
 curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application/json" -d '{"text":"finish OOP lab before friday!! super urgent"}'
 
-# broken on purpose -> 400 naming the field, and no model call is spent
+# broken on purpose -> 400 naming the field, no model call spent
 curl -s -X POST http://localhost:8000/tasks/triage -H "Content-Type: application/json" -d '{"txt":"oops"}'
 ```
 
 ### Retries: I turned the SDK's off
 
-The `openai` SDK quietly retries twice and waits up to 10 minutes by default. I set `max_retries=0` and `timeout=30.0` on the client, so the only retry policy is mine, in one file ([`app/llm/retry.py`](app/llm/retry.py)). It retries timeouts, lost connections, 429 and 5xx up to 3 times, waiting 1 s, 2 s and 4 s plus jitter, and obeys `Retry-After` when the provider sends it. It never retries 400, 401, 403 or 404.
+The `openai` SDK quietly retries twice and waits up to 10 minutes by default. I set `max_retries=0` and `timeout=30.0` on the client, so the only retry policy is mine, in one file ([`app/llm/retry.py`](app/llm/retry.py)). It retries timeouts, lost connections, 429 and 5xx up to 3 times, waiting 1 s, 2 s and 4 s plus jitter. It obeys `Retry-After` when the provider sends it. It never retries 400, 401, 403 or 404.
+
+### Privacy
+
+Only made-up notes were sent to the model. Free OpenRouter endpoints may keep prompts, so real personal data should never go through them. The API key lives only in `.env`, which is gitignored.

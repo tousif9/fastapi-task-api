@@ -1,0 +1,216 @@
+{
+  "category": "8/8",
+  "priority": "8/8",
+  "failed": [],
+  "rows": [
+    {
+      "id": 1,
+      "text": "revise data science lecture 5 for the test tomorrow",
+      "status": 200,
+      "expected_category": "study",
+      "got_category": "study",
+      "expected_priority": "high",
+      "got_priority": "high",
+      "confidence": 0.95,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 679,
+          "output_tokens": 309,
+          "duration_ms": 14047
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 2,
+      "text": "send the weekly report to my internship mentor",
+      "status": 200,
+      "expected_category": "work",
+      "got_category": "work",
+      "expected_priority": "normal",
+      "got_priority": "normal",
+      "confidence": 0.9,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "recursive/flint-v1.1:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 642,
+          "output_tokens": 348,
+          "duration_ms": 11735
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 3,
+      "text": "pick up the parcel from the post office",
+      "status": 200,
+      "expected_category": "errand",
+      "got_category": "errand",
+      "expected_priority": "normal",
+      "got_priority": "normal",
+      "confidence": 0.95,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "meta/muse-ember-1.1:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 652,
+          "output_tokens": 948,
+          "duration_ms": 2672
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 4,
+      "text": "call mum this weekend",
+      "status": 200,
+      "expected_category": "personal",
+      "got_category": "personal",
+      "expected_priority": "normal",
+      "got_priority": "normal",
+      "confidence": 0.9,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "recursive/flint-v1.1:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 638,
+          "output_tokens": 367,
+          "duration_ms": 13031
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 5,
+      "text": "pay the phone bill asap, it's overdue",
+      "status": 200,
+      "expected_category": "errand",
+      "got_category": "errand",
+      "expected_priority": "high",
+      "got_priority": "high",
+      "confidence": 0.95,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "recursive/flint-v1.1:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 642,
+          "output_tokens": 341,
+          "duration_ms": 9875
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 6,
+      "text": "maybe learn guitar someday",
+      "status": 200,
+      "expected_category": "personal",
+      "got_category": "personal",
+      "expected_priority": "low",
+      "got_priority": "low",
+      "confidence": 0.95,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "nvidia/nemotron-3.5-super-vl:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 672,
+          "output_tokens": 294,
+          "duration_ms": 3546
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 7,
+      "text": "stuff",
+      "status": 200,
+      "expected_category": "other",
+      "got_category": "other",
+      "expected_priority": "normal",
+      "got_priority": "normal",
+      "confidence": 0.2,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "nvidia/nemotron-3.5-super-vl:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 669,
+          "output_tokens": 520,
+          "duration_ms": 5594
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true,
+      "unsure_rule_ok": true
+    },
+    {
+      "id": 8,
+      "text": "email the lecturer about our group project",
+      "status": 200,
+      "expected_category": "study",
+      "got_category": "study",
+      "expected_priority": "normal",
+      "got_priority": "normal",
+      "confidence": 0.9,
+      "repairs": 0,
+      "logs": [
+        {
+          "event": "llm_call",
+          "prompt_version": "triage-v1",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "repair": false,
+          "retry": 0,
+          "outcome": "ok",
+          "input_tokens": 675,
+          "output_tokens": 155,
+          "duration_ms": 12344
+        }
+      ],
+      "category_ok": true,
+      "priority_ok": true
+    }
+  ]
+}
